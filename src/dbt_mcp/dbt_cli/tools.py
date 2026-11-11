@@ -14,6 +14,7 @@ from dbt_mcp.dbt_cli.binary_type import BinaryType, get_color_disable_flag
 from dbt_mcp.dbt_cli.models.lineage_types import ModelLineage
 from dbt_mcp.dbt_cli.models.manifest import Manifest, looks_like_unique_id
 from dbt_mcp.dbt_cli.subprocess_env import get_dbt_subprocess_env
+from dbt_mcp.errors.cli import BinaryExecutionError, CLIToolCallError
 from dbt_mcp.errors.common import InvalidParameterError
 from dbt_mcp.prompts.prompts import get_prompt
 from dbt_mcp.tools.access import AccessPolicy
@@ -110,8 +111,8 @@ def _attached_test_ids(records: list[dict[str, Any]], *, unique_id: str) -> list
     for record in records:
         if not _test_is_attached(record, unique_id):
             continue
-        fqn = record.get("fqn", [])
-        test_ids.append(".".join(fqn) if fqn else record.get("unique_id", ""))
+        if test_id := (record.get("unique_id") or ".".join(record.get("fqn", []))):
+            test_ids.append(test_id)
     return test_ids
 
 
@@ -136,6 +137,8 @@ def create_dbt_cli_tool_definitions(
         sample: str | None = None,
         yml_selector: str | None = None,
         state_path: str | None = None,
+        *,
+        check: bool = False,
     ) -> str:
         try:
             # Commands that should always be quiet to reduce output verbosity
@@ -224,17 +227,25 @@ def create_dbt_cli_tool_definitions(
                 parts.append(f"--- stdout ---\n{stdout.rstrip()}")
             if stderr:
                 parts.append(f"--- stderr ---\n{stderr.rstrip()}")
-            if parts:
-                return "\n".join(parts)
-            return f"Command failed with exit code {process.returncode} (no output)"
+            output = (
+                "\n".join(parts)
+                if parts
+                else f"Command failed with exit code {process.returncode} (no output)"
+            )
+            if check:
+                raise BinaryExecutionError(output)
+            return output
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate()
-            return "Timeout: dbt command took too long to complete." + (
+            timeout_msg = "Timeout: dbt command took too long to complete." + (
                 " Try using a specific selector to narrow down the results."
                 if is_selectable
                 else ""
             )
+            if check:
+                raise CLIToolCallError(timeout_msg)
+            return timeout_msg
 
     async def build(
         node_selection: str | None = Field(
@@ -413,7 +424,7 @@ def create_dbt_cli_tool_definitions(
         Runs under the dbt lock, so no other dbt command rewrites the manifest
         between the parse and the read.
         """
-        _run_dbt_command(["parse"])  # Ensure manifest is generated
+        _run_dbt_command(["parse"], check=True)  # Ensure manifest is generated
         # dbt writes the manifest to DBT_TARGET_PATH when it is set, resolving a
         # relative path against the project dir, so read it from the same place.
         target_path = os.environ.get("DBT_TARGET_PATH") or "target"
@@ -526,6 +537,7 @@ def create_dbt_cli_tool_definitions(
                 ["list", "--output", "json", "--output-keys", *output_keys],
                 node_selection=selector,
                 is_selectable=True,
+                check=True,
             )
 
         async with lock:
