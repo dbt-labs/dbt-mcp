@@ -9,6 +9,7 @@ import pytest
 from dbt_mcp.dbt_admin.client import DbtAdminAPIClient
 from dbt_mcp.dbt_admin.tools import (
     AdminToolContext,
+    get_job_run_artifacts,
     get_job_run_details,
     get_job_run_error,
 )
@@ -16,7 +17,13 @@ from dbt_mcp.config.config_providers import AdminApiConfig
 from dbt_mcp.discovery.client import execute_query
 from dbt_mcp.product_docs.client import ProductDocsClient
 from dbt_mcp.semantic_layer.gql.gql_request import submit_request
-from dbt_mcp.errors import ResponseLimitError
+from dbt_mcp.errors import (
+    ArtifactRetrievalError,
+    ArtifactTooLargeError,
+    ClientToolCallError,
+    ResponseLimitError,
+    ToolCallError,
+)
 from dbt_mcp.resource_limits import (
     ArtifactConfig,
     HttpConfig,
@@ -67,7 +74,10 @@ async def test_injected_admission_and_byte_budget_cover_acquisition(service):
             transport=httpx.MockTransport(respond), **kwargs
         ),
     ):
-        with pytest.raises(ResponseLimitError):
+        expected_error = (
+            ArtifactTooLargeError if service == "artifact" else ResponseLimitError
+        )
+        with pytest.raises(expected_error):
             if service == "artifact":
                 await client.get_job_run_artifact(
                     12345, 100, "manifest.json", jq_filter="."
@@ -93,6 +103,63 @@ async def test_injected_admission_and_byte_budget_cover_acquisition(service):
                     "https://docs.getdbt.com/docs"
                 )
     assert events == ["enter", "request", "exit"]
+
+
+@pytest.mark.parametrize("jq_filter", [None, ".metadata"])
+async def test_manifest_download_limit_guides_agent_to_alternative_tools(jq_filter):
+    config = AdminApiConfig(
+        url="https://cloud.getdbt.com",
+        account_id=12345,
+        headers_provider=MockHeadersProvider({}),
+        artifact_config=ArtifactConfig(response_limits=ResponseLimits(wire_bytes=8)),
+    )
+    context = AdminToolContext(MockAdminApiConfigProvider(config))
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b'{"metadata":{}}')
+    )
+    client_class = httpx.AsyncClient
+    with (
+        patch(
+            "httpx.AsyncClient",
+            side_effect=lambda **kwargs: client_class(transport=transport, **kwargs),
+        ),
+        pytest.raises(ToolCallError) as error,
+    ):
+        await get_job_run_artifacts.fn(
+            context, run_id=100, artifact_path="manifest.json", jq_filter=jq_filter
+        )
+
+    assert isinstance(error.value, ClientToolCallError)
+    message = str(error.value)
+    assert "download size limit" in message
+    assert "Changing jq_filter still downloads the full file." in message
+    assert "get_node_details" in message
+    assert "get_lineage" in message
+    assert "ask the user for the artifact file" in message
+
+
+async def test_oversized_upstream_artifact_error_remains_a_server_failure():
+    config = AdminApiConfig(
+        url="https://cloud.getdbt.com",
+        account_id=12345,
+        headers_provider=MockHeadersProvider({}),
+        artifact_config=ArtifactConfig(response_limits=ResponseLimits(wire_bytes=8)),
+    )
+    context = AdminToolContext(MockAdminApiConfigProvider(config))
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(502, content=b"upstream gateway error")
+    )
+    client_class = httpx.AsyncClient
+    with (
+        patch(
+            "httpx.AsyncClient",
+            side_effect=lambda **kwargs: client_class(transport=transport, **kwargs),
+        ),
+        pytest.raises(ArtifactRetrievalError, match="not available"),
+    ):
+        await get_job_run_artifacts.fn(
+            context, run_id=100, artifact_path="manifest.json"
+        )
 
 
 @pytest.mark.parametrize(

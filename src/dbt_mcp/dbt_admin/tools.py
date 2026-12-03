@@ -33,7 +33,11 @@ from dbt_mcp.dbt_admin.param_descriptions import (
 )
 from dbt_mcp.dbt_admin.run_artifacts.parser import ErrorFetcher, WarningFetcher
 from dbt_mcp.prompts.prompts import get_prompt
-from dbt_mcp.errors import InvalidParameterError, ResponseLimitError
+from dbt_mcp.errors import (
+    ArtifactTooLargeError,
+    InvalidParameterError,
+    ResponseLimitError,
+)
 from dbt_mcp.tools.access import AccessPolicy
 from dbt_mcp.tools.targets import (
     AccountTarget,
@@ -349,20 +353,27 @@ async def get_job_run_artifacts(
 ) -> str:
     """Get a specific artifact from a job run."""
     admin_api_config = await context.admin_api_config_provider.get_config()
-    if jq_filter is not None:
-        return await context.admin_client.get_job_run_artifact(
-            admin_api_config.account_id,
-            run_id,
-            artifact_path,
-            step=step,
-            jq_filter=jq_filter,
-        )
     try:
+        if jq_filter is not None:
+            return await context.admin_client.get_job_run_artifact(
+                admin_api_config.account_id,
+                run_id,
+                artifact_path,
+                step=step,
+                jq_filter=jq_filter,
+            )
         content = await context.admin_client.get_job_run_artifact(
             admin_api_config.account_id, run_id, artifact_path, step=step
         )
     except InlineArtifactLimitError:
         content = None
+    except ArtifactTooLargeError as error:
+        if artifact_path != "manifest.json":
+            raise
+        raise ArtifactTooLargeError(
+            f"{error} If available, use {ToolName.GET_NODE_DETAILS.value} for model "
+            f"metadata or {ToolName.GET_LINEAGE.value} for lineage."
+        ) from error
     if (
         content is not None
         and len(content.encode("utf-8")) < admin_api_config.artifact_config.inline_bytes

@@ -11,7 +11,8 @@ from dbt_mcp.config.config_providers import AdminApiConfig
 from tests.unit.dbt_admin.test_client import MockHeadersProvider
 
 from dbt_mcp.dbt_admin.client import DbtAdminAPIClient
-from dbt_mcp.errors import InvalidParameterError, ResponseLimitError
+from dbt_mcp.dbt_admin.artifacts import InlineArtifactLimitError
+from dbt_mcp.errors import ArtifactTooLargeError
 from dbt_mcp.resource_limits import ArtifactConfig, ResponseLimits
 from tests.unit.dbt_admin.test_client import (
     MockAdminApiConfigProvider,
@@ -69,7 +70,9 @@ async def test_artifact_source_limit_stops_stream_before_eof(
         "httpx.AsyncClient",
         side_effect=lambda **kw: real_client(transport=transport, **kw),
     ):
-        with pytest.raises((InvalidParameterError, ResponseLimitError), match="limit"):
+        with pytest.raises(
+            (InlineArtifactLimitError, ArtifactTooLargeError), match="limit"
+        ):
             await client.get_job_run_artifact(
                 12345, 100, "manifest.json", jq_filter=jq_filter
             )

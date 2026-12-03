@@ -8,6 +8,7 @@ import httpx
 
 from dbt_mcp.errors import (
     ArtifactRetrievalError,
+    ArtifactTooLargeError,
     InvalidParameterError,
     ResponseLimitError,
 )
@@ -38,21 +39,25 @@ async def read_artifact(
         if jq_filter is not None
         else ResponseLimits(config.response_limits.wire_bytes, config.inline_bytes)
     )
+    limit_response = response_limit_hook(
+        limits, response_type=response_type, observer=config.observer
+    )
+
+    async def limit_artifact_response(response: httpx.Response) -> None:
+        try:
+            await limit_response(response)
+        except ResponseLimitError:
+            # Preserve upstream HTTP failures even when their error bodies are large.
+            response.raise_for_status()
+            raise
+
     async with config.admission(), asyncio.timeout(config.execution_seconds):
         with tempfile.TemporaryDirectory(prefix="dbt-mcp-artifact-") as directory:
             path = Path(directory) / "artifact"
             try:
                 async with httpx.AsyncClient(
                     timeout=timeout,
-                    event_hooks={
-                        "response": [
-                            response_limit_hook(
-                                limits,
-                                response_type=response_type,
-                                observer=config.observer,
-                            )
-                        ]
-                    },
+                    event_hooks={"response": [limit_artifact_response]},
                 ) as client:
                     async with client.stream(
                         "GET",
@@ -69,7 +74,11 @@ async def read_artifact(
                     raise InlineArtifactLimitError(
                         "Artifact exceeds the inline size limit."
                     ) from error
-                raise
+                raise ArtifactTooLargeError(
+                    "This job artifact exceeds the download size limit. "
+                    "Changing jq_filter still downloads the full file. "
+                    "If you need the exact contents, ask the user for the artifact file."
+                ) from error
             with path.open("rb") as source:
                 if source.read(4) == b"PAR1":
                     raise ArtifactRetrievalError(

@@ -19,3 +19,7 @@ class ArtifactRetrievalError(AdminAPIToolCallError):
     """Exception raised when artifact retrieval fails."""
 
     pass
+
+
+class ArtifactTooLargeError(ToolCallError):
+    """A job artifact exceeds the download size limit."""
