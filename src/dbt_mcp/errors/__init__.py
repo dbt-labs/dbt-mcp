@@ -2,6 +2,7 @@ from dbt_mcp.errors.admin_api import (
     AdminAPIError,
     AdminAPIToolCallError,
     ArtifactRetrievalError,
+    ArtifactTooLargeError,
 )
 from dbt_mcp.errors.base import ToolCallError
 from dbt_mcp.errors.cli import BinaryExecutionError, CLIToolCallError
@@ -25,6 +26,7 @@ ClientToolCallError = (
     | NotFoundError
     | SemanticLayerQueryTimeoutError
     | GraphQLError
+    | ArtifactTooLargeError
 )
 
 ServerToolCallError = (
@@ -47,6 +49,7 @@ __all__ = [
     "AdminAPIError",
     "AdminAPIToolCallError",
     "ArtifactRetrievalError",
+    "ArtifactTooLargeError",
     "BinaryExecutionError",
     "CLIToolCallError",
     "ConfigurationError",

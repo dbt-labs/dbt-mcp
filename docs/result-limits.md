@@ -65,9 +65,12 @@ the entire body was successfully decoded; rejected, cancelled, or unread bodies
 emit `complete=False` with the actual bytes read, which are lower bounds rather
 than full response sizes. Header-only rejections report zero bytes read.
 
-Invalid arguments and oversized inline or filtered artifacts include corrective guidance.
-Response decoding faults, upstream page-contract violations, and acquisition
-limits are server errors; capacity errors indicate temporary overload.
+Invalid arguments and oversized job artifacts include corrective guidance.
+An artifact download limit applies before filtering, so changing the jq filter
+still requires downloading the full artifact. Artifact download-limit
+rejections are client tool errors. Response decoding faults, upstream
+page-contract violations, and general HTTP acquisition limits are server
+errors. Capacity errors indicate temporary overload.
 Product-document downloads use optional HTTP budgets; their cache retains
 its byte and entry budgets. Responses too large to cache are returned without caching. Cached page
 URLs count toward the cache's byte budget alongside their content. Local CLI,
