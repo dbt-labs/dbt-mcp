@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -11,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.tools.base import Tool as RegisteredTool
 from mcp.server.lowlevel.server import LifespanResultT
 from mcp.types import ContentBlock, Tool
+from starlette.applications import Starlette
 
 from dbt_mcp.config.config import Config
 from dbt_mcp.dbt_admin.tools import register_admin_api_tools
@@ -19,6 +21,8 @@ from dbt_mcp.dbt_codegen.tools import register_dbt_codegen_tools
 from dbt_mcp.apps.register import register_app_resource
 from dbt_mcp.discovery.tools import register_discovery_tools
 from dbt_mcp.errors.common import MissingHostError
+from dbt_mcp.events.hub import DbtEventHub
+from dbt_mcp.events.transport import mount_events_on_starlette_app
 from dbt_mcp.lsp.providers.lsp_connection_provider import LSPConnectionProviderProtocol
 from dbt_mcp.lsp.tools import register_lsp_tools
 from dbt_mcp.mcp_server_metadata.tools import register_mcp_server_tools
@@ -90,6 +94,18 @@ class DbtMCP(FastMCP):
         self._lsp_connection_task: (
             asyncio.Task[LSPConnectionProviderProtocol] | None
         ) = None
+        self.event_hub = DbtEventHub(
+            admin_api_config_provider=config.admin_api_config_provider,
+            webhook_secret=os.environ.get("DBT_WEBHOOK_SECRET") or None,
+        )
+
+    def streamable_http_app(self) -> Starlette:
+        app = super().streamable_http_app()
+        if os.environ.get("DISABLE_EVENTS", "").lower() not in ("1", "true", "yes"):
+            mount_events_on_starlette_app(
+                app, self.event_hub, mcp_path=self.settings.streamable_http_path
+            )
+        return app
 
     async def _selected_projects(self) -> list[int] | None:
         try:
