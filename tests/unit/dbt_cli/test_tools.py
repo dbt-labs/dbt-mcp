@@ -204,6 +204,49 @@ async def test_run_command_adds_quiet_flag_to_verbose_commands(
     assert "--quiet" in args_list
 
 
+@pytest.mark.parametrize(
+    "binary_type,tool,command,expected_flags",
+    [
+        (BinaryType.DBT_CLOUD_CLI, "test", "test", ["--quiet", "--log-level", "error"]),
+        (BinaryType.DBT_CLOUD_CLI, "ls", "list", ["--quiet"]),
+        (BinaryType.DBT_CORE, "test", "test", ["--quiet"]),
+        (BinaryType.FUSION, "test", "test", ["--quiet"]),
+    ],
+)
+async def test_quiet_flags_by_binary_and_command(
+    monkeypatch: MonkeyPatch,
+    mock_process,
+    mock_fastmcp,
+    binary_type: BinaryType,
+    tool: str,
+    command: str,
+    expected_flags: list[str],
+):
+    mock_calls = []
+
+    def mock_popen(args, **kwargs):
+        mock_calls.append(args)
+        return mock_process
+
+    monkeypatch.setattr("subprocess.Popen", mock_popen)
+    fastmcp, tools = mock_fastmcp
+    register_dbt_cli_tools(
+        fastmcp,
+        replace(mock_dbt_cli_config, binary_type=binary_type),
+        disabled_tools=set(),
+        enabled_tools=None,
+        enabled_toolsets=set(),
+        disabled_toolsets=set(),
+    )
+
+    await tools[tool]()
+
+    args = mock_calls[0]
+    start = args.index(command) + 1
+    assert args[start : start + len(expected_flags)] == expected_flags
+    assert ("--log-level" in args) == ("--log-level" in expected_flags)
+
+
 async def test_run_command_correctly_formatted(
     monkeypatch: MonkeyPatch, mock_process, mock_fastmcp
 ):

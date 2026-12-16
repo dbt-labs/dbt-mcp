@@ -1,0 +1,3 @@
+kind: Enhancement or New Feature
+body: 'Return a summary of run_results.json from build, run, test and clone on success instead of only "OK" or the Cloud CLI invocation id, so warnings, failures and empty selections are visible. The Cloud CLI also gets --log-level error to drop duplicate per-node lines.'
+time: 2026-12-15T08:38:01.418725-08:00
