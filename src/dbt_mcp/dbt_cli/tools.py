@@ -13,6 +13,11 @@ from dbt_mcp.config.config import DbtCliConfig
 from dbt_mcp.dbt_cli.binary_type import BinaryType, get_color_disable_flag
 from dbt_mcp.dbt_cli.models.lineage_types import ModelLineage
 from dbt_mcp.dbt_cli.models.manifest import Manifest, looks_like_unique_id
+from dbt_mcp.dbt_cli.run_results import (
+    load_run_results,
+    run_results_mtime,
+    summarize_run_results,
+)
 from dbt_mcp.dbt_cli.subprocess_env import get_dbt_subprocess_env
 from dbt_mcp.errors.common import InvalidParameterError
 from dbt_mcp.prompts.prompts import get_prompt
@@ -30,6 +35,15 @@ from dbt_mcp.tools.tool_names import ToolName
 from dbt_mcp.tools.toolsets import Toolset
 
 logger = logging.getLogger(__name__)
+
+# --quiet hides per-node results, so these return a run_results.json summary.
+_RUN_RESULTS_COMMANDS = frozenset({"build", "clone", "run", "test"})
+
+_CLOUD_CLI_NO_RESULTS = (
+    "Run results were not available, and the dbt Cloud CLI exits successfully "
+    "even when tests fail. Check this invocation in dbt Platform before "
+    "assuming it succeeded."
+)
 
 _TEST_PARENT_RESOURCE_TYPES = frozenset({"model", "seed", "source", "snapshot"})
 
@@ -126,6 +140,11 @@ def create_dbt_cli_tool_definitions(
     """
     lock = asyncio.Lock() if dbt_lock is None else dbt_lock
 
+    def _target_file(filename: str) -> str:
+        """Path of a dbt artifact, honoring DBT_TARGET_PATH like dbt does."""
+        target_path = os.environ.get("DBT_TARGET_PATH") or "target"
+        return os.path.join(config.project_dir or ".", target_path, filename)
+
     def _run_dbt_command(
         command: list[str],
         node_selection: str | None = None,
@@ -197,11 +216,22 @@ def create_dbt_cli_tool_definitions(
             if len(full_command) > 0 and full_command[0] in verbose_commands:
                 main_command = full_command[0]
                 command_args = full_command[1:] if len(full_command) > 1 else []
-                full_command = [main_command, "--quiet", *command_args]
+                quiet_flags = ["--quiet"]
+                if (
+                    config.binary_type == BinaryType.DBT_CLOUD_CLI
+                    and main_command in _RUN_RESULTS_COMMANDS
+                ):
+                    # v2 dev envs print per-node results despite --quiet.
+                    quiet_flags.extend(["--log-level", "error"])
+                full_command = [main_command, *quiet_flags, *command_args]
 
             # Add appropriate color disable flag based on binary type
             color_flag = get_color_disable_flag(config.binary_type)
             args = [config.dbt_path, color_flag, *full_command]
+
+            summarize = bool(command) and command[0] in _RUN_RESULTS_COMMANDS
+            run_results_path = _target_file("run_results.json")
+            previous_mtime = run_results_mtime(run_results_path) if summarize else None
 
             process = subprocess.Popen(
                 args=args,
@@ -218,7 +248,18 @@ def create_dbt_cli_tool_definitions(
             # masquerade as the result of a successful command. On failure
             # we surface stderr too, since some dbt errors only appear there.
             if process.returncode == 0:
-                return stdout or "OK"
+                run_results = (
+                    load_run_results(run_results_path, previous_mtime=previous_mtime)
+                    if summarize
+                    else None
+                )
+                if run_results is None:
+                    if summarize and config.binary_type == BinaryType.DBT_CLOUD_CLI:
+                        return f"{stdout.rstrip()}\n{_CLOUD_CLI_NO_RESULTS}".lstrip()
+                    return stdout or "OK"
+                summary = summarize_run_results(run_results)
+                # Keep the Cloud CLI's invocation id, which --quiet still prints.
+                return f"{stdout.rstrip()}\n{summary}" if stdout.strip() else summary
             parts = []
             if stdout:
                 parts.append(f"--- stdout ---\n{stdout.rstrip()}")
@@ -414,13 +455,7 @@ def create_dbt_cli_tool_definitions(
         between the parse and the read.
         """
         _run_dbt_command(["parse"])  # Ensure manifest is generated
-        # dbt writes the manifest to DBT_TARGET_PATH when it is set, resolving a
-        # relative path against the project dir, so read it from the same place.
-        target_path = os.environ.get("DBT_TARGET_PATH") or "target"
-        manifest_path = os.path.join(
-            config.project_dir or ".", target_path, "manifest.json"
-        )
-        with open(manifest_path, encoding="utf-8") as f:
+        with open(_target_file("manifest.json"), encoding="utf-8") as f:
             manifest_data = json.load(f)
         return Manifest(**manifest_data)
 
