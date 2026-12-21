@@ -2,6 +2,7 @@ import pytest
 
 from dbt_mcp.dbt_cli.models.lineage_types import ModelLineage, Descendant
 from dbt_mcp.dbt_cli.models.manifest import Manifest
+from dbt_mcp.errors import NotFoundError
 from dbt_mcp.tools.parameters import LineageResourceType
 
 
@@ -146,3 +147,17 @@ def test_model_lineage__depth_zero_is_infinite(sample_manifest):
     expected_ids = {"model.a", "model.b", "model.c", "model.d", "test.some_test_14"}
 
     assert all_ids == expected_ids, "Expected all nodes in the graph with depth=0"
+
+
+@pytest.mark.parametrize("unique_id", ["a", "model.typo"])
+def test_model_lineage__unknown_unique_id_raises(sample_manifest, unique_id):
+    """An unknown ID must not look like a node without parents or children."""
+    with pytest.raises(NotFoundError, match=f"local manifest: {unique_id}"):
+        ModelLineage.from_manifest(sample_manifest, unique_id)
+
+
+def test_model_lineage__isolated_node_returns_empty_lineage():
+    """A node without parents or children is valid and has an empty lineage."""
+    manifest = Manifest(parent_map={"model.a": []}, child_map={"model.a": []})
+    lineage = ModelLineage.from_manifest(manifest, "model.a")
+    assert lineage == ModelLineage(model_id="model.a", parents=[], children=[])

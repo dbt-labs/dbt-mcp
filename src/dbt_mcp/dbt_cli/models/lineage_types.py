@@ -4,6 +4,7 @@ from typing import cast
 from pydantic import BaseModel, Field
 
 from dbt_mcp.dbt_cli.models.manifest import Manifest
+from dbt_mcp.errors import NotFoundError
 from dbt_mcp.tools.parameters import LineageResourceType
 
 # These resource types are not supported in the CLI
@@ -82,6 +83,13 @@ class ModelLineage(BaseModel):
             raise ValueError("Depth must be 0 (infinite) or a positive integer.")
         parent_map = manifest.parent_map
         child_map = manifest.child_map
+        # dbt adds every enabled graph node to both maps, even one without edges.
+        if unique_id not in parent_map and unique_id not in child_map:
+            raise NotFoundError(
+                f"Resource not found in the local manifest: {unique_id}. "
+                "`unique_id` must be the fully-qualified unique ID "
+                "(e.g. `model.analytics.stg_orders`), not just the resource name."
+            )
         include_prefixes = _get_include_prefixes(types)
 
         parents: list[Ancestor] = []

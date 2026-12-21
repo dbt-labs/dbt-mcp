@@ -31,7 +31,8 @@ async def test_manifest_loads_non_ascii_utf8(
                 "name": "customers",
                 "description": "Área México — 注文追跡モデル",
             }
-        }
+        },
+        "parent_map": {"model.my_project.customers": []},
     }
     (manifest_dir / "manifest.json").write_text(
         json.dumps(manifest_data, ensure_ascii=False), encoding="utf-8"
