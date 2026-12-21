@@ -918,7 +918,9 @@ async def test_get_lineage_dev_resolves_manifest_from_relative_project_dir(
     project_name = "my_project"
     manifest_dir = tmp_path / project_name / "target"
     manifest_dir.mkdir(parents=True)
-    (manifest_dir / "manifest.json").write_text(json.dumps({}))
+    (manifest_dir / "manifest.json").write_text(
+        json.dumps({"parent_map": {"model.my_project.some_model": []}})
+    )
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: mock_process)
@@ -962,7 +964,9 @@ async def test_get_lineage_dev_reads_manifest_from_dbt_target_path(
     (project_dir / "target" / "manifest.json").write_text("not json")
     target_dir = tmp_path / "elsewhere" if absolute else project_dir / "target-mcp"
     target_dir.mkdir(parents=True)
-    (target_dir / "manifest.json").write_text(json.dumps({}))
+    (target_dir / "manifest.json").write_text(
+        json.dumps({"parent_map": {"model.my_project.some_model": []}})
+    )
 
     monkeypatch.setenv("DBT_TARGET_PATH", str(target_dir) if absolute else "target-mcp")
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: mock_process)

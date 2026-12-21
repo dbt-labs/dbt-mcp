@@ -1,0 +1,3 @@
+kind: Bug Fix
+body: Return an error from get_lineage_dev when the unique_id is not in the local manifest, instead of an empty lineage
+time: 2026-12-21T21:51:58.647178+00:00
