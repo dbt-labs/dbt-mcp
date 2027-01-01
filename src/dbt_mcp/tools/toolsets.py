@@ -29,8 +29,8 @@ proxied_tools: set[
         ToolName.EXECUTE_SQL,
         ToolName.GET_RELATED_MODELS,
         ToolName.SEARCH,
-        ToolName.FUSION_COMPILE_SQL,
-        ToolName.FUSION_GET_COLUMN_LINEAGE,
+        ToolName.V2_COMPILE_SQL,
+        ToolName.V2_GET_COLUMN_LINEAGE,
     ]
 ] = set(
     [
@@ -38,8 +38,8 @@ proxied_tools: set[
         ToolName.EXECUTE_SQL,
         ToolName.GET_RELATED_MODELS,
         ToolName.SEARCH,
-        ToolName.FUSION_COMPILE_SQL,
-        ToolName.FUSION_GET_COLUMN_LINEAGE,
+        ToolName.V2_COMPILE_SQL,
+        ToolName.V2_GET_COLUMN_LINEAGE,
     ]
 )
 
@@ -119,8 +119,8 @@ toolsets = {
     },
     Toolset.DBT_LSP: {
         ToolName.GET_COLUMN_LINEAGE,
-        ToolName.FUSION_COMPILE_SQL,
-        ToolName.FUSION_GET_COLUMN_LINEAGE,
+        ToolName.V2_COMPILE_SQL,
+        ToolName.V2_GET_COLUMN_LINEAGE,
     },
     Toolset.PRODUCT_DOCS: {
         ToolName.SEARCH_PRODUCT_DOCS,

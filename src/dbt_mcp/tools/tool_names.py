@@ -74,8 +74,8 @@ class ToolName(Enum):
 
     # dbt LSP tools
     GET_COLUMN_LINEAGE = "get_column_lineage"
-    FUSION_COMPILE_SQL = "fusion.compile_sql"
-    FUSION_GET_COLUMN_LINEAGE = "fusion.get_column_lineage"
+    V2_COMPILE_SQL = "v2.compile_sql"
+    V2_GET_COLUMN_LINEAGE = "v2.get_column_lineage"
 
     # Product Docs tools (docs.getdbt.com)
     SEARCH_PRODUCT_DOCS = "search_product_docs"
