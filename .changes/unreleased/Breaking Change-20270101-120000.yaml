@@ -1,0 +1,5 @@
+kind: Breaking Change
+body: Rename fusion.compile_sql and fusion.get_column_lineage tools to v2.compile_sql and v2.get_column_lineage.
+time: 2027-01-01T12:00:00.000000+00:00
+custom:
+  Author: Apocalypse10110

@@ -68,8 +68,8 @@ HUMAN_DESCRIPTIONS: dict[ToolName, str] = {
     ToolName.GENERATE_STAGING_MODEL: "Generates staging model SQL from a source table.",
     # dbt LSP tools
     ToolName.GET_COLUMN_LINEAGE: "Traces column-level lineage locally (requires dbt-lsp via dbt Labs VSCE).",
-    ToolName.FUSION_COMPILE_SQL: "Compiles SQL in project context via dbt Platform.",
-    ToolName.FUSION_GET_COLUMN_LINEAGE: "Traces column-level lineage via dbt Platform.",
+    ToolName.V2_COMPILE_SQL: "Compiles SQL in project context via dbt Platform.",
+    ToolName.V2_GET_COLUMN_LINEAGE: "Traces column-level lineage via dbt Platform.",
     # MCP Server tools
     ToolName.GET_MCP_SERVER_VERSION: "Returns the current version of the dbt MCP server.",
     # Product docs tools

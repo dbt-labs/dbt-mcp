@@ -105,8 +105,8 @@ These tools help automate boilerplate code generation for dbt project files.
 ### dbt LSP
 
 A set of tools that leverage the Fusion engine for advanced SQL compilation and column-level lineage analysis.
-- `fusion.compile_sql`: Compiles SQL in project context via dbt Platform.
-- `fusion.get_column_lineage`: Traces column-level lineage via dbt Platform.
+- `v2.compile_sql`: Compiles SQL in project context via dbt Platform.
+- `v2.get_column_lineage`: Traces column-level lineage via dbt Platform.
 - `get_column_lineage`: Traces column-level lineage locally (requires dbt-lsp via dbt Labs VSCE).
 
 ### Product Docs
