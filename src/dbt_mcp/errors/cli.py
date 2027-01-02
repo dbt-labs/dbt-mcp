@@ -12,4 +12,6 @@ class CLIToolCallError(ToolCallError):
 class BinaryExecutionError(CLIToolCallError):
     """Exception raised when dbt binary execution fails."""
 
-    pass
+    def __init__(self, message: str, *, safe_message: str | None = None) -> None:
+        super().__init__(message)
+        self.safe_message = safe_message

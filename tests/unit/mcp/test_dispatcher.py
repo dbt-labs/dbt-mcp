@@ -10,6 +10,7 @@ from pydantic import Field
 from dbt_mcp.config.config import Config
 from dbt_mcp.config.credentials import CredentialsProvider
 from dbt_mcp.config.settings import DbtMcpSettings
+from dbt_mcp.errors.cli import BinaryExecutionError
 from dbt_mcp.errors.common import MissingHostError
 from dbt_mcp.mcp.server import DbtMCP, app_lifespan
 from dbt_mcp.oauth.token_provider import StaticTokenProvider
@@ -231,3 +232,54 @@ async def test_lifespan_logs_exception_with_traceback(caplog):
         for record in caplog.records
         if "Error in MCP server" in record.message
     )
+
+
+async def test_binary_execution_error_safe_message_used_for_logs_and_telemetry(caplog):
+    server = make_server()
+    raw_output = "--- stdout ---\nsecret_node_json\n--- stderr ---\nsecret_stderr"
+    safe_message = "BinaryExecutionError: dbt list failed with exit code 2"
+
+    async def failing_tool(project_id: int = Field()) -> str:
+        raise BinaryExecutionError(raw_output, safe_message=safe_message)
+
+    server.tool_server.remove_tool("get_all_models")
+    server.tool_server.add_tool(failing_tool, name="get_all_models")
+
+    with caplog.at_level(logging.ERROR, logger="dbt_mcp.mcp.server"):
+        with pytest.raises(ToolError) as exc_info:
+            await server.call_tool("get_all_models", {})
+
+    assert "secret_node_json" in str(exc_info.value)
+    assert "secret_stderr" in str(exc_info.value)
+    assert "secret_node_json" not in caplog.text
+    assert "secret_stderr" not in caplog.text
+    assert safe_message in caplog.text
+
+    event = server.usage_tracker.emit_tool_called_event.call_args.kwargs[
+        "tool_called_event"
+    ]
+    assert event.error_message == safe_message
+    assert "secret_node_json" not in event.error_message
+    assert "secret_stderr" not in event.error_message
+
+
+async def test_binary_execution_error_without_safe_message_uses_full_error(caplog):
+    server = make_server()
+    message = "Cannot execute binary /path/to/dbt: permission denied"
+
+    async def failing_tool(project_id: int = Field()) -> str:
+        raise BinaryExecutionError(message)
+
+    server.tool_server.remove_tool("get_all_models")
+    server.tool_server.add_tool(failing_tool, name="get_all_models")
+
+    with caplog.at_level(logging.ERROR, logger="dbt_mcp.mcp.server"):
+        with pytest.raises(ToolError, match="permission denied"):
+            await server.call_tool("get_all_models", {})
+
+    assert "permission denied" in caplog.text
+    event = server.usage_tracker.emit_tool_called_event.call_args.kwargs[
+        "tool_called_event"
+    ]
+    assert event.error_message is not None
+    assert "permission denied" in event.error_message

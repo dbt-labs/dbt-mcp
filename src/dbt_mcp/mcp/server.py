@@ -18,6 +18,7 @@ from dbt_mcp.dbt_cli.tools import register_dbt_cli_tools
 from dbt_mcp.dbt_codegen.tools import register_dbt_codegen_tools
 from dbt_mcp.apps.register import register_app_resource
 from dbt_mcp.discovery.tools import register_discovery_tools
+from dbt_mcp.errors.cli import BinaryExecutionError
 from dbt_mcp.errors.common import MissingHostError
 from dbt_mcp.lsp.providers.lsp_connection_provider import LSPConnectionProviderProtocol
 from dbt_mcp.lsp.tools import register_lsp_tools
@@ -66,6 +67,17 @@ PROJECT_TOOL_NAMES = frozenset(
 
 def _safe_args(arguments: dict[str, Any]) -> dict[str, Any]:
     return {k: "***" if k in REDACT_ARGS else v for k, v in arguments.items()}
+
+
+def _safe_error_message(error: BaseException) -> str:
+    cause: BaseException | None = error
+    seen: set[int] = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, BinaryExecutionError) and cause.safe_message:
+            return cause.safe_message
+        cause = cause.__cause__
+    return str(error)
 
 
 class DbtMCP(FastMCP):
@@ -140,9 +152,10 @@ class DbtMCP(FastMCP):
             )
         except Exception as e:
             end_time = int(time.time() * 1000)
+            error_message = _safe_error_message(e)
             logger.error(
                 f"Error calling tool: {name} with arguments: {_safe_args(arguments)} "
-                + f"in {end_time - start_time}ms: {e}"
+                + f"in {end_time - start_time}ms: {error_message}"
             )
             try:
                 await self.usage_tracker.emit_tool_called_event(
@@ -151,7 +164,7 @@ class DbtMCP(FastMCP):
                         arguments=arguments,
                         start_time_ms=start_time,
                         end_time_ms=end_time,
-                        error_message=str(e),
+                        error_message=error_message,
                         mcp_client_name=mcp_client_name,
                         mcp_client_version=mcp_client_version,
                     ),
