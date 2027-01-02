@@ -2,25 +2,34 @@ import asyncio
 import contextlib
 import inspect
 import json
+import logging
 import subprocess
 import threading
 import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from pytest import MonkeyPatch
 
-from dbt_mcp.errors.cli import BinaryExecutionError, CLIToolCallError
-from dbt_mcp.errors.common import InvalidParameterError
+from dbt_mcp.config.config import Config, DbtCliConfig
+from dbt_mcp.config.credentials import CredentialsProvider
+from dbt_mcp.config.settings import DbtMcpSettings
+from dbt_mcp.dbt_cli.binary_type import BinaryType
 from dbt_mcp.dbt_cli.tools import (
     _attached_test_ids,
     _select_primary_list_node,
     register_dbt_cli_tools,
 )
-from dbt_mcp.config.config import DbtCliConfig
-from dbt_mcp.dbt_cli.binary_type import BinaryType
+from dbt_mcp.errors.cli import BinaryExecutionError, CLIToolCallError
+from dbt_mcp.errors.common import InvalidParameterError
+from dbt_mcp.mcp.server import DbtMCP
+from dbt_mcp.oauth.token_provider import StaticTokenProvider
+from dbt_mcp.tracking.tracking import UsageTracker
 from tests.mocks.config import mock_dbt_cli_config
 
 
@@ -1457,8 +1466,14 @@ async def test_get_node_details_dev_surfaces_compilation_error(
         disabled_toolsets=set(),
     )
 
-    with pytest.raises(BinaryExecutionError, match="syntax error near 'SELCT'"):
+    with pytest.raises(
+        BinaryExecutionError, match="syntax error near 'SELCT'"
+    ) as exc_info:
         await tools["get_node_details_dev"](node_id="customers")
+    assert (
+        exc_info.value.safe_message
+        == "BinaryExecutionError: dbt list failed with exit code 1"
+    )
 
 
 async def test_get_node_details_dev_surfaces_timeout(
@@ -1532,10 +1547,16 @@ async def test_get_manifest_surfaces_parse_error(
         disabled_toolsets=set(),
     )
 
-    with pytest.raises(BinaryExecutionError, match="macro broken_macro not found"):
+    with pytest.raises(
+        BinaryExecutionError, match="macro broken_macro not found"
+    ) as exc_info:
         await tools["get_lineage_dev"](
             unique_id="model.my_project.some_model", types=None, depth=1
         )
+    assert (
+        exc_info.value.safe_message
+        == "BinaryExecutionError: dbt parse failed with exit code 1"
+    )
 
 
 async def test_get_manifest_surfaces_timeout(
@@ -1582,3 +1603,97 @@ async def test_get_manifest_surfaces_timeout(
         await tools["get_lineage_dev"](
             unique_id="model.my_project.some_model", types=None, depth=1
         )
+
+
+@pytest.mark.parametrize(
+    "tool_name,arguments,expected_subcommand",
+    [
+        ("get_node_details_dev", {"node_id": "customers"}, "list"),
+        (
+            "get_node_details_dev",
+            {"node_id": "model.my_project.customers"},
+            "parse",
+        ),
+        (
+            "get_lineage_dev",
+            {"unique_id": "model.my_project.customers", "types": None, "depth": 1},
+            "parse",
+        ),
+    ],
+)
+async def test_cli_failures_keep_raw_output_out_of_logs_and_telemetry(
+    monkeypatch: MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    expected_subcommand: str,
+) -> None:
+    stdout_marker = json.dumps(
+        {
+            "unique_id": "model.my_project.customers",
+            "meta": {"secret_marker": "PARTIAL_NODE_STDOUT_MARKER"},
+        }
+    )
+    stderr_marker = "Compilation Error: STDERR_DIAGNOSTIC_MARKER"
+
+    class MockFailProcess:
+        returncode = 2
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            return stdout_marker, stderr_marker
+
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: MockFailProcess())
+
+    cli_config = DbtCliConfig(
+        project_dir=str(tmp_path),
+        dbt_path="/path/to/dbt",
+        dbt_cli_timeout=10,
+        binary_type=BinaryType.DBT_CORE,
+    )
+    registry = FastMCP()
+    register_dbt_cli_tools(
+        registry,
+        cli_config,
+        disabled_tools=set(),
+        enabled_tools=None,
+        enabled_toolsets=set(),
+        disabled_toolsets=set(),
+    )
+
+    credentials = MagicMock(spec=CredentialsProvider)
+    credentials.get_credentials = AsyncMock(
+        return_value=(
+            DbtMcpSettings.model_construct(dbt_project_ids=None),
+            StaticTokenProvider(token="test-token"),
+        )
+    )
+    config = MagicMock(spec=Config)
+    config.credentials_provider = credentials
+    tracker = MagicMock(spec=UsageTracker)
+    tracker.emit_tool_called_event = AsyncMock()
+    server = DbtMCP(
+        name="dbt",
+        config=config,
+        usage_tracker=tracker,
+        lifespan=None,
+        tool_server=registry,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="dbt_mcp.mcp.server"):
+        with pytest.raises(ToolError) as exc_info:
+            await server.call_tool(tool_name, arguments)
+
+    expected_summary = (
+        f"BinaryExecutionError: dbt {expected_subcommand} failed with exit code 2"
+    )
+    assert "PARTIAL_NODE_STDOUT_MARKER" in str(exc_info.value)
+    assert "STDERR_DIAGNOSTIC_MARKER" in str(exc_info.value)
+    assert "PARTIAL_NODE_STDOUT_MARKER" not in caplog.text
+    assert "STDERR_DIAGNOSTIC_MARKER" not in caplog.text
+    assert expected_summary in caplog.text
+
+    event = tracker.emit_tool_called_event.call_args.kwargs["tool_called_event"]
+    assert event.error_message == expected_summary
+    assert "PARTIAL_NODE_STDOUT_MARKER" not in event.error_message
+    assert "STDERR_DIAGNOSTIC_MARKER" not in event.error_message

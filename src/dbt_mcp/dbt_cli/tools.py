@@ -233,7 +233,14 @@ def create_dbt_cli_tool_definitions(
                 else f"Command failed with exit code {process.returncode} (no output)"
             )
             if check:
-                raise BinaryExecutionError(output)
+                subcommand = command[0] if command else "command"
+                raise BinaryExecutionError(
+                    output,
+                    safe_message=(
+                        f"BinaryExecutionError: dbt {subcommand} failed "
+                        f"with exit code {process.returncode}"
+                    ),
+                )
             return output
         except subprocess.TimeoutExpired:
             process.kill()
